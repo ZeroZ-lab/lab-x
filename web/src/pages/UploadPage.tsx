@@ -1,0 +1,157 @@
+import { useState, useRef, useCallback } from 'react';
+import { Upload, FileText, Loader2, CheckCircle, XCircle } from 'lucide-react';
+import { api, type UploadTask } from '../api/client';
+
+export default function UploadPage() {
+  const [dragOver, setDragOver] = useState(false);
+  const [tasks, setTasks] = useState<UploadTask[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const uploadFile = async (file: File) => {
+    setUploading(true);
+    try {
+      const res = await api.upload(file);
+      const task: UploadTask = {
+        id: res.task_id,
+        filename: file.name,
+        status: 'processing',
+        atoms_extracted: 0,
+        error_message: '',
+        created_at: new Date().toISOString(),
+        completed_at: null,
+      };
+      setTasks((prev) => [task, ...prev]);
+      pollTask(res.task_id);
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const pollTask = async (taskId: string) => {
+    const poll = async () => {
+      try {
+        const task = await api.getTask(taskId);
+        setTasks((prev) =>
+          prev.map((t) => (t.id === taskId ? task : t))
+        );
+        if (task.status === 'processing' || task.status === 'extracting' || task.status === 'pending') {
+          setTimeout(poll, 2000);
+        }
+      } catch {
+        // stop polling on error
+      }
+    };
+    setTimeout(poll, 1500);
+  };
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      setDragOver(false);
+      const file = e.dataTransfer.files[0];
+      if (file && (file.name.endsWith('.md') || file.name.endsWith('.txt'))) {
+        uploadFile(file);
+      } else {
+        alert('仅支持 .md 和 .txt 文件');
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [uploading]
+  );
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) uploadFile(file);
+    e.target.value = '';
+  };
+
+  const statusIcon = (status: string) => {
+    switch (status) {
+      case 'completed':
+        return <CheckCircle size={16} style={{ color: 'var(--accent)' }} />;
+      case 'failed':
+        return <XCircle size={16} style={{ color: 'var(--danger)' }} />;
+      default:
+        return <Loader2 size={16} className="loading-spinner" />;
+    }
+  };
+
+  const statusClass = (status: string) => {
+    if (status === 'completed') return 'completed';
+    if (status === 'failed') return 'failed';
+    return 'processing';
+  };
+
+  return (
+    <>
+      <div className="page-header">
+        <h2>文档上传</h2>
+        <p>上传 Markdown 或文本文件，自动提取知识原子</p>
+      </div>
+
+      <div
+        className={`upload-zone${dragOver ? ' drag-over' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={handleDrop}
+        onClick={() => fileRef.current?.click()}
+      >
+        <Upload size={40} style={{ color: 'var(--text-muted)', marginBottom: 12 }} />
+        <p>拖拽文件到此处，或点击选择</p>
+        <p className="hint">支持 .md 和 .txt 文件，最大 10MB</p>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".md,.txt"
+          style={{ display: 'none' }}
+          onChange={handleFileSelect}
+        />
+      </div>
+
+      {uploading && (
+        <div style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Loader2 size={16} className="loading-spinner" />
+          <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>上传中...</span>
+        </div>
+      )}
+
+      {tasks.length > 0 && (
+        <div style={{ marginTop: 24 }}>
+          <h3 style={{ fontSize: 14, color: 'var(--text-secondary)', marginBottom: 12 }}>
+            上传记录
+          </h3>
+          {tasks.map((task) => (
+            <div key={task.id} className="task-item">
+              <div className="task-info">
+                {statusIcon(task.status)}
+                <FileText size={16} style={{ color: 'var(--text-muted)' }} />
+                <span className="task-filename">{task.filename}</span>
+                {task.status === 'completed' && (
+                  <span style={{ fontSize: 12, color: 'var(--accent)' }}>
+                    {task.atoms_extracted} 个原子
+                  </span>
+                )}
+                {task.status === 'failed' && (
+                  <span style={{ fontSize: 12, color: 'var(--danger)' }}>
+                    {task.error_message}
+                  </span>
+                )}
+              </div>
+              <span className={`task-status ${statusClass(task.status)}`}>
+                {task.status === 'completed' ? '完成' :
+                 task.status === 'failed' ? '失败' :
+                 task.status === 'extracting' ? '提取中' : '处理中'}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
