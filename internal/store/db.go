@@ -47,10 +47,11 @@ func (s *Store) CreateAtom(ctx context.Context, atom *model.KnowledgeAtom, embed
 	var actualID string
 	var version int
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO knowledge_atoms (id, subject, subject_type, predicate, object, source_url, source_text, extracted_at, confidence, aliases, status, embedding)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'active', $11::vector)
+		INSERT INTO knowledge_atoms (id, subject, subject_type, predicate, object, document_id, source_url, source_text, extracted_at, confidence, aliases, status, embedding)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active', $12::vector)
 		ON CONFLICT (subject, predicate, object) DO UPDATE SET
 			version = knowledge_atoms.version + 1,
+			document_id = EXCLUDED.document_id,
 			source_url = EXCLUDED.source_url,
 			source_text = EXCLUDED.source_text,
 			extracted_at = EXCLUDED.extracted_at,
@@ -61,7 +62,7 @@ func (s *Store) CreateAtom(ctx context.Context, atom *model.KnowledgeAtom, embed
 			validated = FALSE
 		RETURNING id, version
 	`, id, atom.Subject, atom.SubjectType, atom.Predicate, atom.Object,
-		atom.SourceURL, atom.SourceText, now, atom.Confidence, atom.Aliases, formatEmbedding(embedding)).Scan(&actualID, &version)
+		atom.DocumentID, atom.SourceURL, atom.SourceText, now, atom.Confidence, atom.Aliases, formatEmbedding(embedding)).Scan(&actualID, &version)
 
 	if err != nil {
 		return nil, fmt.Errorf("insert atom: %w", err)
@@ -105,16 +106,19 @@ func (s *Store) ValidateAtom(ctx context.Context, atomID string, changedBy strin
 	return nil
 }
 
-// QueryByEmbedding performs vector similarity search for active atoms.
-func (s *Store) QueryByEmbedding(ctx context.Context, embedding []float32, limit int) ([]*model.KnowledgeAtom, error) {
+// QueryByEmbedding performs vector similarity search for active atoms with permission filtering.
+func (s *Store) QueryByEmbedding(ctx context.Context, embedding []float32, teamName string, limit int) ([]*model.KnowledgeAtom, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, version, subject, subject_type, predicate, object,
-		       source_url, source_text, extracted_at, confidence, validated, aliases, status
-		FROM knowledge_atoms
-		WHERE status = 'active'
-		ORDER BY embedding <=> $1::vector
-		LIMIT $2
-	`, formatEmbedding(embedding), limit)
+		SELECT a.id, a.version, a.subject, a.subject_type, a.predicate, a.object,
+		       a.document_id, a.source_url, a.source_text, a.extracted_at, a.confidence, a.validated, a.aliases, a.status
+		FROM knowledge_atoms a
+		JOIN documents d ON d.id = a.document_id
+		WHERE a.status = 'active'
+		  AND d.status = 'published'
+		  AND (d.access_level = 'public' OR d.owner_team = $1)
+		ORDER BY a.embedding <=> $2::vector
+		LIMIT $3
+	`, teamName, formatEmbedding(embedding), limit)
 	if err != nil {
 		return nil, fmt.Errorf("query by embedding: %w", err)
 	}
@@ -124,7 +128,7 @@ func (s *Store) QueryByEmbedding(ctx context.Context, embedding []float32, limit
 	for rows.Next() {
 		a := &model.KnowledgeAtom{}
 		if err := rows.Scan(&a.ID, &a.Version, &a.Subject, &a.SubjectType, &a.Predicate, &a.Object,
-			&a.SourceURL, &a.SourceText, &a.ExtractedAt, &a.Confidence, &a.Validated, &a.Aliases, &a.Status); err != nil {
+			&a.DocumentID, &a.SourceURL, &a.SourceText, &a.ExtractedAt, &a.Confidence, &a.Validated, &a.Aliases, &a.Status); err != nil {
 			return nil, fmt.Errorf("scan atom: %w", err)
 		}
 		atoms = append(atoms, a)
@@ -132,8 +136,8 @@ func (s *Store) QueryByEmbedding(ctx context.Context, embedding []float32, limit
 	return atoms, rows.Err()
 }
 
-// TraverseGraph performs 1-2 hop graph traversal from given atom IDs.
-func (s *Store) TraverseGraph(ctx context.Context, atomIDs []string, maxDepth int) ([]*model.KnowledgeAtom, error) {
+// TraverseGraph performs 1-2 hop graph traversal from given atom IDs with permission filtering.
+func (s *Store) TraverseGraph(ctx context.Context, atomIDs []string, teamName string, maxDepth int) ([]*model.KnowledgeAtom, error) {
 	if len(atomIDs) == 0 {
 		return nil, nil
 	}
@@ -153,13 +157,16 @@ func (s *Store) TraverseGraph(ctx context.Context, atomIDs []string, maxDepth in
 			WHERE g.depth < $2
 		)
 		SELECT DISTINCT a.id, a.version, a.subject, a.subject_type, a.predicate, a.object,
-		       a.source_url, a.source_text, a.extracted_at, a.confidence, a.validated, a.aliases, a.status
+		       a.document_id, a.source_url, a.source_text, a.extracted_at, a.confidence, a.validated, a.aliases, a.status
 		FROM graph g
 		JOIN knowledge_atoms a ON a.id = g.atom_id
+		JOIN documents d ON d.id = a.document_id
 		WHERE a.status = 'active'
+		  AND d.status = 'published'
+		  AND (d.access_level = 'public' OR d.owner_team = $3)
 	`
 
-	rows, err := s.pool.Query(ctx, query, atomIDs, maxDepth)
+	rows, err := s.pool.Query(ctx, query, atomIDs, maxDepth, teamName)
 	if err != nil {
 		return nil, fmt.Errorf("traverse graph: %w", err)
 	}
@@ -169,7 +176,7 @@ func (s *Store) TraverseGraph(ctx context.Context, atomIDs []string, maxDepth in
 	for rows.Next() {
 		a := &model.KnowledgeAtom{}
 		if err := rows.Scan(&a.ID, &a.Version, &a.Subject, &a.SubjectType, &a.Predicate, &a.Object,
-			&a.SourceURL, &a.SourceText, &a.ExtractedAt, &a.Confidence, &a.Validated, &a.Aliases, &a.Status); err != nil {
+			&a.DocumentID, &a.SourceURL, &a.SourceText, &a.ExtractedAt, &a.Confidence, &a.Validated, &a.Aliases, &a.Status); err != nil {
 			return nil, fmt.Errorf("scan atom: %w", err)
 		}
 		atoms = append(atoms, a)
@@ -181,7 +188,7 @@ func (s *Store) TraverseGraph(ctx context.Context, atomIDs []string, maxDepth in
 func (s *Store) GetPendingAtoms(ctx context.Context, limit int) ([]*model.KnowledgeAtom, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, version, subject, subject_type, predicate, object,
-		       source_url, source_text, extracted_at, confidence, validated, aliases, status
+		       document_id, source_url, source_text, extracted_at, confidence, validated, aliases, status
 		FROM knowledge_atoms
 		WHERE status = 'active' AND (confidence < 0.7 OR validated = FALSE)
 		ORDER BY extracted_at DESC
@@ -196,7 +203,7 @@ func (s *Store) GetPendingAtoms(ctx context.Context, limit int) ([]*model.Knowle
 	for rows.Next() {
 		a := &model.KnowledgeAtom{}
 		if err := rows.Scan(&a.ID, &a.Version, &a.Subject, &a.SubjectType, &a.Predicate, &a.Object,
-			&a.SourceURL, &a.SourceText, &a.ExtractedAt, &a.Confidence, &a.Validated, &a.Aliases, &a.Status); err != nil {
+			&a.DocumentID, &a.SourceURL, &a.SourceText, &a.ExtractedAt, &a.Confidence, &a.Validated, &a.Aliases, &a.Status); err != nil {
 			return nil, fmt.Errorf("scan atom: %w", err)
 		}
 		atoms = append(atoms, a)

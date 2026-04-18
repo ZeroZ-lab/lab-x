@@ -2,6 +2,8 @@ package ingest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/zhengjianqiao/lab-x/internal/extract"
 	"github.com/zhengjianqiao/lab-x/internal/model"
+	"github.com/zhengjianqiao/lab-x/internal/permission"
 	"github.com/zhengjianqiao/lab-x/internal/query"
 	"github.com/zhengjianqiao/lab-x/internal/store"
 )
@@ -26,7 +29,7 @@ func NewHandler(s *store.Store, ext *extract.Extractor, emb *query.Embedder) *Ha
 		store:     s,
 		extractor: ext,
 		embedder:  emb,
-		semaphore: make(chan struct{}, 3), // max 3 concurrent extractions
+		semaphore: make(chan struct{}, 3),
 	}
 }
 
@@ -60,6 +63,16 @@ func (h *Handler) HandleUpload(c *gin.Context) {
 		return
 	}
 
+	// Compute content hash
+	hash := sha256.Sum256(content)
+	contentHash := hex.EncodeToString(hash[:])
+
+	// Get team from context
+	team := permission.GetTeam(c)
+
+	// Extract title from filename
+	title := strings.TrimSuffix(header.Filename, filepath.Ext(header.Filename))
+
 	// Create upload task
 	task, err := h.store.CreateUploadTask(c.Request.Context(), header.Filename)
 	if err != nil {
@@ -68,16 +81,14 @@ func (h *Handler) HandleUpload(c *gin.Context) {
 		return
 	}
 
-	// Start async extraction
+	// Start async extraction (document creation + atom extraction)
 	text := string(content)
-	sourceURL := "upload://" + header.Filename
-
-	go h.processExtraction(task.ID, text, sourceURL)
+	go h.processExtraction(task.ID, text, header.Filename, title, contentHash, team)
 
 	c.JSON(http.StatusAccepted, gin.H{
 		"task_id": task.ID,
 		"status":  "processing",
-		"message": "文件已上传，正在提取知识原子...",
+		"message": "文件已上传，正在创建文档并提取知识原子...",
 	})
 }
 
@@ -99,6 +110,9 @@ func (h *Handler) HandleListPending(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
 		return
 	}
+	if atoms == nil {
+		atoms = []*model.KnowledgeAtom{}
+	}
 	c.JSON(http.StatusOK, gin.H{"atoms": atoms})
 }
 
@@ -112,8 +126,8 @@ func (h *Handler) HandleValidateAtom(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "validated"})
 }
 
-// processExtraction runs in a goroutine to extract atoms from text.
-func (h *Handler) processExtraction(taskID string, text string, sourceURL string) {
+// processExtraction runs in a goroutine to create document and extract atoms.
+func (h *Handler) processExtraction(taskID string, text string, filename string, title string, contentHash string, team string) {
 	ctx := context.Background()
 
 	// Acquire semaphore
@@ -123,21 +137,47 @@ func (h *Handler) processExtraction(taskID string, text string, sourceURL string
 	// Update status to extracting
 	_ = h.store.UpdateUploadTask(ctx, taskID, "extracting", 0, "")
 
-	atoms, err := h.extractor.ExtractAtoms(ctx, text, sourceURL)
+	// Step 1: Create document (with embedding computed async)
+	embedText := title + "\n" + truncateString(text, 512)
+	docEmbedding, err := h.embedder.Embed(ctx, embedText)
+	if err != nil {
+		slog.Error("document embedding failed", "task_id", taskID, "error", err)
+		_ = h.store.UpdateUploadTask(ctx, taskID, "failed", 0, "文档嵌入失败")
+		return
+	}
+
+	doc := &model.Document{
+		Title:       title,
+		Filename:    filename,
+		Content:     text,
+		Authority:   "community",
+		OwnerTeam:   team,
+		AccessLevel: "public",
+		ContentHash: contentHash,
+	}
+
+	doc, err = h.store.CreateDocument(ctx, doc, docEmbedding)
+	if err != nil {
+		slog.Error("create document failed", "task_id", taskID, "error", err)
+		_ = h.store.UpdateUploadTask(ctx, taskID, "failed", 0, "创建文档失败")
+		return
+	}
+
+	// Step 2: Extract atoms from document
+	atoms, err := h.extractor.ExtractAtoms(ctx, text, "upload://"+filename)
 	if err != nil {
 		slog.Error("extraction failed", "task_id", taskID, "error", err)
 		_ = h.store.UpdateUploadTask(ctx, taskID, "failed", 0, err.Error())
 		return
 	}
 
-	// Store each atom with embedding
+	// Step 3: Store each atom with embedding, linked to document
 	count := 0
 	for _, ea := range atoms {
 		if ea.Confidence < 0.5 {
-			continue // skip very low confidence
+			continue
 		}
 
-		// Get embedding for the atom
 		embedText := ea.Subject + " " + ea.Predicate + " " + ea.Object
 		if len(ea.Aliases) > 0 {
 			embedText += " " + strings.Join(ea.Aliases, " ")
@@ -150,11 +190,12 @@ func (h *Handler) processExtraction(taskID string, text string, sourceURL string
 		}
 
 		atom := &model.KnowledgeAtom{
+			DocumentID:  doc.ID,
 			Subject:     ea.Subject,
 			SubjectType: ea.SubjectType,
 			Predicate:   ea.Predicate,
 			Object:      ea.Object,
-			SourceURL:   sourceURL,
+			SourceURL:   "upload://" + filename,
 			SourceText:  ea.SourceText,
 			Confidence:  ea.Confidence,
 			Aliases:     ea.Aliases,
@@ -167,6 +208,18 @@ func (h *Handler) processExtraction(taskID string, text string, sourceURL string
 		count++
 	}
 
+	// Step 4: Publish document now that atoms are extracted
+	_ = h.store.PublishDocument(ctx, doc.ID)
+
 	_ = h.store.UpdateUploadTask(ctx, taskID, "completed", count, "")
-	slog.Info("extraction completed", "task_id", taskID, "atoms_stored", count)
+	slog.Info("extraction completed", "task_id", taskID, "document_id", doc.ID, "atoms_stored", count)
+}
+
+// truncateString truncates a string to at most n runes.
+func truncateString(s string, n int) string {
+	runes := []rune(s)
+	if len(runes) <= n {
+		return s
+	}
+	return string(runes[:n])
 }

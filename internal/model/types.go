@@ -2,6 +2,22 @@ package model
 
 import "time"
 
+// Document is a first-class entity representing an uploaded document.
+type Document struct {
+	ID          string    `json:"id"`
+	Title       string    `json:"title"`
+	Filename    string    `json:"filename"`
+	Content     string    `json:"content,omitempty"`
+	Version     int       `json:"version"`
+	Status      string    `json:"status"`      // draft, published, archived, stale
+	Authority   string    `json:"authority"`    // official, community, imported
+	OwnerTeam   string    `json:"owner_team"`
+	AccessLevel string    `json:"access_level"` // public, team, private
+	ContentHash string    `json:"-"`
+	UploadedAt  time.Time `json:"uploaded_at"`
+	AtomCount   int       `json:"atom_count,omitempty"`
+}
+
 // KnowledgeAtom is the core knowledge unit extracted from documents.
 type KnowledgeAtom struct {
 	ID          string    `json:"id"`
@@ -10,6 +26,7 @@ type KnowledgeAtom struct {
 	SubjectType string    `json:"subject_type" binding:"required,oneof=service team api concept person"`
 	Predicate   string    `json:"predicate" binding:"required"`
 	Object      string    `json:"object" binding:"required"`
+	DocumentID  string    `json:"document_id"`
 	SourceURL   string    `json:"source_url"`
 	SourceText  string    `json:"source_text"`
 	ExtractedAt time.Time `json:"extracted_at"`
@@ -68,21 +85,34 @@ type KnowledgeCard struct {
 // QueryRequest is the input for the query API.
 type QueryRequest struct {
 	Query string `json:"query" binding:"required,min=1,max=1000"`
+	Mode  string `json:"mode"` // "document" or "relation", default "relation"
 }
 
 // QueryResponse is the output of the query API with knowledge card.
 type QueryResponse struct {
-	Answer       string        `json:"answer"`
-	Card         *KnowledgeCard `json:"card,omitempty"`
-	Sources      []SourceRef   `json:"sources"`
-	QueryTimeMs  int64         `json:"query_time_ms"`
+	Answer      string         `json:"answer"`
+	Card        *KnowledgeCard `json:"card,omitempty"`
+	Documents   []Document     `json:"documents,omitempty"` // document mode results
+	Sources     []SourceRef    `json:"sources"`
+	QueryTimeMs int64          `json:"query_time_ms"`
+}
+
+// DocumentRef is document metadata attached to a source reference.
+type DocumentRef struct {
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Version      int    `json:"version"`
+	Authority    string `json:"authority"`
+	Status       string `json:"status"`
+	StaleWarning bool   `json:"stale_warning"`
 }
 
 // SourceRef is a reference to the source document.
 type SourceRef struct {
-	URL       string  `json:"url"`
-	Text      string  `json:"text"`
-	Relevance float64 `json:"relevance"`
+	URL          string       `json:"url"`
+	Text         string       `json:"text"`
+	Relevance    float64      `json:"relevance"`
+	Document     *DocumentRef `json:"document,omitempty"`
 }
 
 // ExtractedAtom is the raw output from LLM extraction.
