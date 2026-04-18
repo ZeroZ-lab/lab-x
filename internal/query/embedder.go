@@ -14,13 +14,15 @@ import (
 type Embedder struct {
 	apiKey     string
 	model      string
+	baseURL    string
 	httpClient *http.Client
 }
 
 func NewEmbedder(apiKey string) *Embedder {
 	return &Embedder{
-		apiKey: apiKey,
-		model:  "BAAI/bge-large-zh-v1.5",
+		apiKey:     apiKey,
+		model:      "BAAI/bge-large-zh-v1.5",
+		baseURL:    "https://api.siliconflow.cn/v1",
 		httpClient: &http.Client{},
 	}
 }
@@ -48,7 +50,7 @@ func (e *Embedder) Embed(ctx context.Context, text string) ([]float32, error) {
 		return nil, fmt.Errorf("marshal embedding request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.siliconflow.cn/v1/embeddings", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", e.baseURL+"/embeddings", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create embedding request: %w", err)
 	}
