@@ -12,6 +12,7 @@ func newUploadedDocument(title, filename, text, contentHash, team string) *model
 		Title:       title,
 		Filename:    filename,
 		Content:     text,
+		Version:     1,
 		Authority:   "imported",
 		OwnerTeam:   team,
 		AccessLevel: accessLevel,
