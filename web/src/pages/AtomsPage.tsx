@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
 import { Database, CheckCircle, RefreshCw } from 'lucide-react';
 import { api, type KnowledgeAtom } from '../api/client';
+import { useSpace } from '../context/SpaceContext';
 
 export default function AtomsPage() {
+  const { currentKey } = useSpace();
   const [atoms, setAtoms] = useState<KnowledgeAtom[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -22,7 +24,7 @@ export default function AtomsPage() {
 
   useEffect(() => {
     fetchAtoms();
-  }, []);
+  }, [currentKey]);
 
   const handleValidate = async (id: string) => {
     try {

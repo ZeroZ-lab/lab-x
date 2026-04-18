@@ -1,14 +1,23 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { Upload, FileText, Loader2, CheckCircle, XCircle, ArrowRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api, type UploadTask } from '../api/client';
+import { useSpace } from '../context/SpaceContext';
 
 export default function UploadPage() {
+  const { currentKey } = useSpace();
   const [dragOver, setDragOver] = useState(false);
   const [tasks, setTasks] = useState<UploadTask[]>([]);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  // Re-fetch tasks on space switch (clear old tasks)
+  useEffect(() => {
+    setTasks([]);
+    setUploadError('');
+  }, [currentKey]);
 
   const uploadFile = async (file: File) => {
     setUploading(true);
@@ -26,7 +35,7 @@ export default function UploadPage() {
         completed_at: null,
       };
       setTasks((prev) => [task, ...prev]);
-      pollTask(res.task_id);
+      startPolling(res.task_id);
     } catch (e: any) {
       setUploadError(e.message || '上传失败，请重试');
     } finally {
@@ -34,22 +43,37 @@ export default function UploadPage() {
     }
   };
 
-  const pollTask = async (taskId: string) => {
-    const poll = async () => {
+  const startPolling = (taskId: string) => {
+    // Cancel any previous polling
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const poll = async (attempt: number) => {
+      if (controller.signal.aborted) return;
       try {
         const task = await api.getTask(taskId);
+        if (controller.signal.aborted) return;
         setTasks((prev) =>
           prev.map((t) => (t.id === taskId ? task : t))
         );
-        if (task.status === 'processing' || task.status === 'extracting' || task.status === 'pending') {
-          setTimeout(poll, 2000);
+        if (task.status !== 'completed' && task.status !== 'failed') {
+          setTimeout(() => poll(attempt + 1), 2000);
         }
-      } catch {
-        // stop polling on error
+      } catch (e: any) {
+        if (e.name === 'AbortError') return;
+        // stop polling on real error
       }
     };
-    setTimeout(poll, 1500);
+    setTimeout(() => poll(0), 1500);
   };
+
+  // Cleanup polling on unmount
+  useEffect(() => {
+    return () => {
+      if (abortRef.current) abortRef.current.abort();
+    };
+  }, []);
 
   const handleDrop = useCallback(
     (e: React.DragEvent) => {

@@ -1,14 +1,22 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Search, Loader2, FileSearch } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api, type QueryResponse } from '../api/client';
+import { useSpace } from '../context/SpaceContext';
 
 export default function QueryPage() {
+  const { currentKey } = useSpace();
   const [mode, setMode] = useState<'document' | 'relation'>('relation');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<QueryResponse | null>(null);
   const [error, setError] = useState('');
+
+  // Clear results on space switch
+  useEffect(() => {
+    setResult(null);
+    setError('');
+  }, [currentKey]);
 
   const handleQuery = async () => {
     if (!query.trim()) return;

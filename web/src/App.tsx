@@ -3,6 +3,7 @@ import Layout from './components/Layout';
 import QueryPage from './pages/QueryPage';
 import UploadPage from './pages/UploadPage';
 import AtomsPage from './pages/AtomsPage';
+import SpacesPage from './pages/SpacesPage';
 
 export default function App() {
   return (
@@ -12,6 +13,7 @@ export default function App() {
           <Route path="/" element={<QueryPage />} />
           <Route path="/upload" element={<UploadPage />} />
           <Route path="/atoms" element={<AtomsPage />} />
+          <Route path="/spaces" element={<SpacesPage />} />
         </Route>
       </Routes>
     </BrowserRouter>
