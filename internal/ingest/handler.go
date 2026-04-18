@@ -11,7 +11,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhengjianqiao/lab-x/internal/extract"
-	"github.com/zhengjianqiao/lab-x/internal/model"
 	"github.com/zhengjianqiao/lab-x/internal/permission"
 	"github.com/zhengjianqiao/lab-x/internal/query"
 	"github.com/zhengjianqiao/lab-x/internal/store"
@@ -146,15 +145,7 @@ func (h *Handler) processExtraction(taskID string, text string, filename string,
 		return
 	}
 
-	doc := &model.Document{
-		Title:       title,
-		Filename:    filename,
-		Content:     text,
-		Authority:   "community",
-		OwnerTeam:   team,
-		AccessLevel: "public",
-		ContentHash: contentHash,
-	}
+	doc := newUploadedDocument(title, filename, text, contentHash, team)
 
 	doc, err = h.store.CreateDocument(ctx, doc, docEmbedding)
 	if err != nil {
@@ -173,8 +164,10 @@ func (h *Handler) processExtraction(taskID string, text string, filename string,
 
 	// Step 3: Store each atom with embedding, linked to document
 	count := 0
+	skippedAtoms := 0
 	for _, ea := range atoms {
 		if ea.Confidence < 0.5 {
+			skippedAtoms++
 			continue
 		}
 
@@ -186,6 +179,7 @@ func (h *Handler) processExtraction(taskID string, text string, filename string,
 		embedding, err := h.embedder.Embed(ctx, embedText)
 		if err != nil {
 			slog.Error("embedding failed for atom", "subject", ea.Subject, "error", err)
+			skippedAtoms++
 			continue
 		}
 
@@ -203,6 +197,7 @@ func (h *Handler) processExtraction(taskID string, text string, filename string,
 
 		if _, err := h.store.CreateAtom(ctx, atom, embedding, "system"); err != nil {
 			slog.Error("store atom failed", "subject", ea.Subject, "error", err)
+			skippedAtoms++
 			continue
 		}
 		count++
@@ -211,7 +206,8 @@ func (h *Handler) processExtraction(taskID string, text string, filename string,
 	// Step 4: Publish document now that atoms are extracted
 	_ = h.store.PublishDocument(ctx, doc.ID)
 
-	_ = h.store.UpdateUploadTask(ctx, taskID, "completed", count, "")
+	warning := buildUploadCompletionWarning(count, skippedAtoms)
+	_ = h.store.UpdateUploadTask(ctx, taskID, "completed", count, warning)
 	slog.Info("extraction completed", "task_id", taskID, "document_id", doc.ID, "atoms_stored", count)
 }
 

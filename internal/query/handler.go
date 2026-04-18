@@ -2,12 +2,8 @@ package query
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -75,22 +71,17 @@ func (h *Handler) handleDocumentQuery(c *gin.Context, ctx context.Context, embed
 	}
 
 	if len(docs) == 0 {
-		c.JSON(http.StatusOK, model.QueryResponse{
-			Answer:      "没有找到相关文档。",
-			Sources:     []model.SourceRef{},
-			QueryTimeMs: time.Since(start).Milliseconds(),
-		})
+		c.JSON(http.StatusOK, buildDocumentModeResponse(nil, time.Since(start).Milliseconds()))
 		return
 	}
 
-	// Build response with documents
-	c.JSON(http.StatusOK, model.QueryResponse{
-		Documents:   docs,
-		QueryTimeMs: time.Since(start).Milliseconds(),
-	})
+	docs = RankDocuments(docs, team)
+	c.JSON(http.StatusOK, buildDocumentModeResponse(docs, time.Since(start).Milliseconds()))
 }
 
 func (h *Handler) handleRelationQuery(c *gin.Context, ctx context.Context, embedding []float32, team string, query string, start time.Time) {
+	graphExpanded := true
+
 	// Step 2: Vector search top-20
 	candidates, err := h.store.QueryByEmbedding(ctx, embedding, team, 20)
 	if err != nil {
@@ -103,6 +94,7 @@ func (h *Handler) handleRelationQuery(c *gin.Context, ctx context.Context, embed
 		c.JSON(http.StatusOK, model.QueryResponse{
 			Answer:      "没有找到相关知识。请尝试上传相关文档后再查询。",
 			Sources:     []model.SourceRef{},
+			Mode:        "relation",
 			QueryTimeMs: time.Since(start).Milliseconds(),
 		})
 		return
@@ -117,6 +109,7 @@ func (h *Handler) handleRelationQuery(c *gin.Context, ctx context.Context, embed
 	if err != nil {
 		slog.Error("graph traversal failed", "error", err)
 		expanded = candidates
+		graphExpanded = false
 	} else {
 		// Merge candidates + expanded, dedup
 		seen := map[string]bool{}
@@ -136,8 +129,27 @@ func (h *Handler) handleRelationQuery(c *gin.Context, ctx context.Context, embed
 		expanded = allAtoms
 	}
 
+	docsCache := map[string]*model.Document{}
+	missingDocs := 0
+	for _, a := range expanded {
+		if a.DocumentID == "" {
+			continue
+		}
+		if _, ok := docsCache[a.DocumentID]; ok {
+			continue
+		}
+		doc, err := h.store.GetDocument(ctx, a.DocumentID)
+		if err != nil {
+			missingDocs++
+			continue
+		}
+		docsCache[a.DocumentID] = doc
+	}
+	if missingDocs > 0 {
+	}
+
 	// Step 4-5: Score and take top-10
-	scored := ScoreAtoms(expanded)
+	scored := RankAtoms(ScoreAtoms(expanded), docsCache, team)
 	if len(scored) > 10 {
 		scored = scored[:10]
 	}
@@ -154,7 +166,7 @@ func (h *Handler) handleRelationQuery(c *gin.Context, ctx context.Context, embed
 
 	// Build sources with document metadata
 	sources := make([]model.SourceRef, 0, len(scored))
-	docsCache := map[string]*model.Document{}
+	staleSources := 0
 	for _, a := range scored {
 		var docRef *model.DocumentRef
 		if a.DocumentID != "" {
@@ -166,6 +178,9 @@ func (h *Handler) handleRelationQuery(c *gin.Context, ctx context.Context, embed
 					Authority:    doc.Authority,
 					Status:       doc.Status,
 					StaleWarning: store.IsStale(doc, 90*24*time.Hour),
+				}
+				if docRef.StaleWarning {
+					staleSources++
 				}
 			} else {
 				doc, err := h.store.GetDocument(ctx, a.DocumentID)
@@ -179,6 +194,9 @@ func (h *Handler) handleRelationQuery(c *gin.Context, ctx context.Context, embed
 						Status:       doc.Status,
 						StaleWarning: store.IsStale(doc, 90*24*time.Hour),
 					}
+					if docRef.StaleWarning {
+						staleSources++
+					}
 				}
 			}
 		}
@@ -189,13 +207,18 @@ func (h *Handler) handleRelationQuery(c *gin.Context, ctx context.Context, embed
 			Document:  docRef,
 		})
 	}
+	if staleSources > 0 {
+	}
 
-	c.JSON(http.StatusOK, model.QueryResponse{
-		Answer:      answer,
-		Card:        card,
-		Sources:     sources,
-		QueryTimeMs: time.Since(start).Milliseconds(),
-	})
+	c.JSON(http.StatusOK, buildRelationModeResponse(
+		answer,
+		card,
+		sources,
+		graphExpanded,
+		missingDocs,
+		staleSources,
+		time.Since(start).Milliseconds(),
+	))
 }
 
 // HandleListDocuments handles GET /api/documents
@@ -256,25 +279,4 @@ func buildFallbackAnswer(atoms []*model.KnowledgeAtom) string {
 		result += "- " + a.Subject + " " + a.Predicate + " " + a.Object + "\n"
 	}
 	return result
-}
-
-// hashKey computes SHA-256 hex of an API key.
-func hashKey(key string) string {
-	h := sha256.Sum256([]byte(key))
-	return fmt.Sprintf("%x", h)
-}
-
-// extractKey gets API key from header, query, or bearer token.
-func extractKey(c *gin.Context) string {
-	if key := c.GetHeader("X-API-Key"); key != "" {
-		return key
-	}
-	if key := c.Query("api_key"); key != "" {
-		return key
-	}
-	auth := c.GetHeader("Authorization")
-	if strings.HasPrefix(auth, "Bearer ") {
-		return strings.TrimPrefix(auth, "Bearer ")
-	}
-	return ""
 }

@@ -34,21 +34,70 @@ open http://localhost:8080
 
 所有 `/api` 路由需要 API Key 认证（Header `X-API-Key` 或 Query `api_key`）。
 
+### 查询模式约定
+
+`POST /api/query` 现在显式支持两种查询模式：
+
+- `mode: "document"`
+  适合找原文、最新版本、权威来源、团队归属和证据文档。
+- `mode: "relation"`
+  适合查依赖关系、知识连接、综合答案和结构化知识卡片。
+
+如果不传 `mode`，后端仍会兼容性地默认走 `relation`，但产品层已经不建议依赖这个隐式行为。
+
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | POST | /api/upload | 上传文档（.md/.txt），返回 task_id |
 | GET | /api/tasks/:id | 查询上传任务状态 |
-| POST | /api/query | 知识查询 `{"query": "..."}` |
+| POST | /api/query | 知识查询 `{"query": "...", "mode": "document|relation"}` |
 | GET | /api/atoms/pending | 获取待验证知识原子 |
 | PUT | /api/atoms/:id/validate | 验证知识原子 |
 
-### 查询示例
+### 关系模式示例
+
+查依赖、关联和综合理解：
 
 ```bash
 curl -X POST "http://localhost:8080/api/query?api_key=dev" \
   -H "Content-Type: application/json" \
-  -d '{"query": "PaymentService 依赖哪些服务？"}'
+  -d '{"query": "PaymentService 依赖哪些服务？", "mode": "relation"}'
 ```
+
+预期返回：
+
+- `answer`：综合回答
+- `card`：结构化知识卡片
+- `sources`：支撑答案的证据片段
+- `degraded / warnings`：当图扩展失败、来源不完整或结果包含过期来源时给出显式提示
+
+### 文档模式示例
+
+查原文、版本和权威来源：
+
+```bash
+curl -X POST "http://localhost:8080/api/query?api_key=dev" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "支付服务的最新设计文档在哪里？", "mode": "document"}'
+```
+
+预期返回：
+
+- `documents`：匹配文档列表
+- `mode`：`document`
+- `degraded / warnings`：当结果包含过期文档时给出显式提示
+
+### 上传任务语义
+
+上传任务不再只有“成功 / 失败”两个有意义状态。
+
+- `completed`
+  所有核心步骤完成，但仍可能带 `warnings`
+- `failed`
+  上传、嵌入、建文档或抽取主流程失败
+- `warnings`
+  表示本次上传是**部分完成**，例如部分原子因低置信度或处理失败被跳过
+
+这意味着 `completed` 不再等于“毫无损耗地完成”，调用方需要同时看 `warnings`。
 
 ### 上传示例
 
@@ -64,7 +113,7 @@ cmd/server/       # HTTP 服务器入口
 internal/
   extract/        # LLM 知识提取
   ingest/         # 文档上传处理
-  query/          # 向量检索 + LLM 综合
+  query/          # 双模式查询（document / relation）+ trust-aware rerank
   store/          # PostgreSQL 数据层
   model/          # 数据模型
 migrations/       # 数据库迁移

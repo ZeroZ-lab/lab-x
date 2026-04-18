@@ -264,6 +264,9 @@ func (s *Store) GetUploadTask(ctx context.Context, id string) (*model.UploadTask
 	}
 	if errMsg.Valid {
 		t.ErrorMessage = errMsg.String
+		if t.Status == "completed" && errMsg.String != "" {
+			t.Warnings = []string{errMsg.String}
+		}
 	}
 	return t, nil
 }

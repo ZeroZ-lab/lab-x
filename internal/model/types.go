@@ -65,6 +65,7 @@ type UploadTask struct {
 	Status         string     `json:"status"`
 	AtomsExtracted int        `json:"atoms_extracted"`
 	ErrorMessage   string     `json:"error_message,omitempty"`
+	Warnings       []string   `json:"warnings,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
 	CompletedAt    *time.Time `json:"completed_at,omitempty"`
 }
@@ -94,6 +95,9 @@ type QueryResponse struct {
 	Card        *KnowledgeCard `json:"card,omitempty"`
 	Documents   []Document     `json:"documents,omitempty"` // document mode results
 	Sources     []SourceRef    `json:"sources"`
+	Mode        string         `json:"mode,omitempty"`
+	Degraded    bool           `json:"degraded,omitempty"`
+	Warnings    []string       `json:"warnings,omitempty"`
 	QueryTimeMs int64          `json:"query_time_ms"`
 }
 

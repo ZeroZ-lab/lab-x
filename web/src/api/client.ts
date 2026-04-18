@@ -31,12 +31,37 @@ export interface SourceRef {
   url: string;
   text: string;
   relevance: number;
+  document?: {
+    id: string;
+    title: string;
+    version: number;
+    authority: string;
+    status: string;
+    stale_warning: boolean;
+  };
+}
+
+export interface DocumentResult {
+  id: string;
+  title: string;
+  filename: string;
+  version: number;
+  status: string;
+  authority: string;
+  owner_team: string;
+  access_level: string;
+  uploaded_at: string;
+  atom_count?: number;
 }
 
 export interface QueryResponse {
   answer: string;
   card: KnowledgeCard | null;
+  documents?: DocumentResult[];
   sources: SourceRef[];
+  mode?: string;
+  degraded?: boolean;
+  warnings?: string[];
   query_time_ms: number;
 }
 
@@ -52,6 +77,7 @@ export interface UploadTask {
   status: string;
   atoms_extracted: number;
   error_message: string;
+  warnings?: string[];
   created_at: string;
   completed_at: string | null;
 }
@@ -73,11 +99,11 @@ export interface KnowledgeAtom {
 }
 
 export const api = {
-  query: (q: string) =>
+  query: (q: string, mode: 'document' | 'relation') =>
     request<QueryResponse>('/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: q }),
+      body: JSON.stringify({ query: q, mode }),
     }),
 
   upload: (file: File) => {

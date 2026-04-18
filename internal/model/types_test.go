@@ -13,7 +13,11 @@ func TestQueryResponse_Fields(t *testing.T) {
 	resp := QueryResponse{
 		Answer:      "test answer",
 		Card:        &KnowledgeCard{Name: "Svc", Type: "service"},
+		Documents:   []Document{{ID: "doc-1", Title: "Spec", Authority: "official", Version: 2}},
 		Sources:     []SourceRef{{URL: "test.md", Text: "some text", Relevance: 0.9}},
+		Mode:        "relation",
+		Degraded:    true,
+		Warnings:    []string{"graph fallback"},
 		QueryTimeMs: 150,
 	}
 	if resp.Answer != "test answer" {
@@ -25,8 +29,43 @@ func TestQueryResponse_Fields(t *testing.T) {
 	if len(resp.Sources) != 1 {
 		t.Errorf("expected 1 source, got %d", len(resp.Sources))
 	}
+	if len(resp.Documents) != 1 {
+		t.Errorf("expected 1 document result, got %d", len(resp.Documents))
+	}
+	if resp.Mode != "relation" {
+		t.Errorf("expected relation mode, got %s", resp.Mode)
+	}
+	if !resp.Degraded {
+		t.Error("expected degraded=true")
+	}
+	if len(resp.Warnings) != 1 {
+		t.Errorf("expected 1 warning, got %d", len(resp.Warnings))
+	}
 	if resp.QueryTimeMs != 150 {
 		t.Errorf("expected 150ms, got %d", resp.QueryTimeMs)
+	}
+}
+
+func TestQueryResponse_DocumentModeContract(t *testing.T) {
+	resp := QueryResponse{
+		Mode: "document",
+		Documents: []Document{
+			{ID: "doc-1", Title: "Payment Design", Authority: "official", Version: 3},
+		},
+		Warnings: []string{"contains stale documents"},
+	}
+
+	if resp.Mode != "document" {
+		t.Fatalf("expected document mode, got %s", resp.Mode)
+	}
+	if len(resp.Documents) != 1 {
+		t.Fatalf("expected one document result, got %d", len(resp.Documents))
+	}
+	if resp.Documents[0].Authority != "official" {
+		t.Fatalf("expected official document authority, got %s", resp.Documents[0].Authority)
+	}
+	if len(resp.Warnings) != 1 {
+		t.Fatalf("expected one warning, got %d", len(resp.Warnings))
 	}
 }
 
@@ -51,12 +90,16 @@ func TestUploadTask_Status(t *testing.T) {
 		Filename:       "test.md",
 		Status:         "completed",
 		AtomsExtracted: 5,
+		Warnings:       []string{"partial success"},
 	}
 	if task.Status != "completed" {
 		t.Errorf("expected completed, got %s", task.Status)
 	}
 	if task.AtomsExtracted != 5 {
 		t.Errorf("expected 5, got %d", task.AtomsExtracted)
+	}
+	if len(task.Warnings) != 1 {
+		t.Errorf("expected 1 warning, got %d", len(task.Warnings))
 	}
 }
 

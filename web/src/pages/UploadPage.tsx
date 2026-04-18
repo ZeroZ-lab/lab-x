@@ -18,6 +18,7 @@ export default function UploadPage() {
         status: 'processing',
         atoms_extracted: 0,
         error_message: '',
+        warnings: [],
         created_at: new Date().toISOString(),
         completed_at: null,
       };
@@ -133,9 +134,16 @@ export default function UploadPage() {
                 <FileText size={16} style={{ color: 'var(--text-muted)' }} />
                 <span className="task-filename">{task.filename}</span>
                 {task.status === 'completed' && (
-                  <span style={{ fontSize: 12, color: 'var(--accent)' }}>
-                    {task.atoms_extracted} 个原子
-                  </span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span style={{ fontSize: 12, color: 'var(--accent)' }}>
+                      {task.atoms_extracted} 个原子
+                    </span>
+                    {task.warnings?.map((warning, idx) => (
+                      <span key={idx} style={{ fontSize: 12, color: '#d1a954' }}>
+                        {warning}
+                      </span>
+                    ))}
+                  </div>
                 )}
                 {task.status === 'failed' && (
                   <span style={{ fontSize: 12, color: 'var(--danger)' }}>
