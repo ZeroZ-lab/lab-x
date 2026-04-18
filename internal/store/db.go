@@ -44,7 +44,9 @@ func (s *Store) CreateAtom(ctx context.Context, atom *model.KnowledgeAtom, embed
 	id := uuid.NewString()
 	now := time.Now()
 
-	_, err := s.pool.Exec(ctx, `
+	var actualID string
+	var version int
+	err := s.pool.QueryRow(ctx, `
 		INSERT INTO knowledge_atoms (id, subject, subject_type, predicate, object, source_url, source_text, extracted_at, confidence, aliases, status, embedding)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'active', $11::vector)
 		ON CONFLICT (subject, predicate, object) DO UPDATE SET
@@ -57,21 +59,23 @@ func (s *Store) CreateAtom(ctx context.Context, atom *model.KnowledgeAtom, embed
 			embedding = EXCLUDED.embedding,
 			status = 'active',
 			validated = FALSE
+		RETURNING id, version
 	`, id, atom.Subject, atom.SubjectType, atom.Predicate, atom.Object,
-		atom.SourceURL, atom.SourceText, now, atom.Confidence, atom.Aliases, formatEmbedding(embedding))
+		atom.SourceURL, atom.SourceText, now, atom.Confidence, atom.Aliases, formatEmbedding(embedding)).Scan(&actualID, &version)
 
 	if err != nil {
 		return nil, fmt.Errorf("insert atom: %w", err)
 	}
 
 	// Record change
-	var changeType string = "created"
-	if atom.Version > 0 {
+	changeType := "created"
+	if version > 1 {
 		changeType = "updated"
 	}
-	s.logChange(ctx, id, changeType, nil, atom, changedBy)
+	s.logChange(ctx, actualID, changeType, nil, atom, changedBy)
 
-	atom.ID = id
+	atom.ID = actualID
+	atom.Version = version
 	atom.ExtractedAt = now
 	atom.Status = "active"
 	return atom, nil
@@ -243,12 +247,16 @@ func (s *Store) UpdateUploadTask(ctx context.Context, id string, status string, 
 // GetUploadTask returns an upload task by ID.
 func (s *Store) GetUploadTask(ctx context.Context, id string) (*model.UploadTask, error) {
 	t := &model.UploadTask{}
+	var errMsg sql.NullString
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, filename, status, atoms_extracted, error_message, created_at, completed_at
 		FROM upload_tasks WHERE id = $1
-	`, id).Scan(&t.ID, &t.Filename, &t.Status, &t.AtomsExtracted, &t.ErrorMessage, &t.CreatedAt, &t.CompletedAt)
+	`, id).Scan(&t.ID, &t.Filename, &t.Status, &t.AtomsExtracted, &errMsg, &t.CreatedAt, &t.CompletedAt)
 	if err != nil {
 		return nil, fmt.Errorf("get upload task: %w", err)
+	}
+	if errMsg.Valid {
+		t.ErrorMessage = errMsg.String
 	}
 	return t, nil
 }
