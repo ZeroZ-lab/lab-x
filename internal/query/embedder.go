@@ -80,24 +80,6 @@ func (e *Embedder) Embed(ctx context.Context, text string) ([]float32, error) {
 	return result.Data[0].Embedding, nil
 }
 
-// ScoreAtoms scores and ranks atoms by recency * confidence.
-// score = confidence * (1 / (1 + age_days / 30))
-func ScoreAtoms(atoms []*model.KnowledgeAtom) []*model.KnowledgeAtom {
-	// For now, sort by confidence descending (recency scoring added when needed)
-	// TODO: implement full recency * confidence scoring
-	sorted := make([]*model.KnowledgeAtom, len(atoms))
-	copy(sorted, atoms)
-	// Simple sort by confidence for MVP
-	for i := 0; i < len(sorted)-1; i++ {
-		for j := i + 1; j < len(sorted); j++ {
-			if sorted[j].Confidence > sorted[i].Confidence {
-				sorted[i], sorted[j] = sorted[j], sorted[i]
-			}
-		}
-	}
-	return sorted
-}
-
 // BuildKnowledgeCard constructs a knowledge card from atoms for a given subject.
 func BuildKnowledgeCard(atoms []*model.KnowledgeAtom, updateCount int) *model.KnowledgeCard {
 	if len(atoms) == 0 {
@@ -118,18 +100,22 @@ func BuildKnowledgeCard(atoms []*model.KnowledgeAtom, updateCount int) *model.Kn
 	seen := map[string]bool{}
 	for _, a := range atoms {
 		switch a.Predicate {
-		case "provides_endpoint":
+		case "provides_endpoint", "implements":
 			if !seen[a.Object] {
 				card.Endpoints = append(card.Endpoints, a.Object)
 				seen[a.Object] = true
 			}
-		case "depends_on":
+		case "depends_on", "calls", "uses_data_from", "manages", "member_of":
 			if !seen[a.Object] {
 				card.Dependencies = append(card.Dependencies, a.Object)
 				seen[a.Object] = true
 			}
 		case "owned_by":
 			card.Owner = a.Object
+		case "documented_in":
+			if card.SourceURL == "" {
+				card.SourceURL = a.Object
+			}
 		}
 	}
 

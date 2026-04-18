@@ -10,9 +10,9 @@ import (
 
 const staleThreshold = 90 * 24 * time.Hour
 
-// RankDocuments reranks semantically relevant documents using trust signals
-// such as authority, freshness, version, and whether the document belongs to
-// the requesting team.
+// RankDocuments reranks semantically relevant documents by trust signals.
+// Vector search already handled semantic relevance; this rerank promotes
+// authoritative, fresh, version-rich documents owned by the requesting team.
 func RankDocuments(docs []*model.Document, team string) []*model.Document {
 	type rankedDocument struct {
 		doc   *model.Document
@@ -20,10 +20,10 @@ func RankDocuments(docs []*model.Document, team string) []*model.Document {
 	}
 
 	ranked := make([]rankedDocument, 0, len(docs))
-	for i, doc := range docs {
+	for _, doc := range docs {
 		ranked = append(ranked, rankedDocument{
 			doc:   doc,
-			score: documentScore(doc, team, i, len(docs)),
+			score: documentTrustScore(doc, team),
 		})
 	}
 
@@ -39,7 +39,8 @@ func RankDocuments(docs []*model.Document, team string) []*model.Document {
 }
 
 // RankAtoms reranks relation-mode candidates using atom confidence plus the
-// trust score of the backing document.
+// trust score of the backing document. Confidence captures semantic relevance
+// (from LLM assessment), trust captures provenance quality.
 func RankAtoms(atoms []*model.KnowledgeAtom, docsByID map[string]*model.Document, team string) []*model.KnowledgeAtom {
 	type rankedAtom struct {
 		atom  *model.KnowledgeAtom
@@ -47,13 +48,10 @@ func RankAtoms(atoms []*model.KnowledgeAtom, docsByID map[string]*model.Document
 	}
 
 	ranked := make([]rankedAtom, 0, len(atoms))
-	for i, atom := range atoms {
-		score := 0.35*semanticScoreFromRank(i, len(atoms)) + 0.45*clamp01(atom.Confidence)
-		if atom.Validated {
-			score += 0.05
-		}
+	for _, atom := range atoms {
+		score := 0.50*clamp01(atom.Confidence) + boolFloat(atom.Validated, 0.10)
 		if doc, ok := docsByID[atom.DocumentID]; ok {
-			score += 0.15 * documentTrustScore(doc, team)
+			score += 0.40 * documentTrustScore(doc, team)
 		}
 		ranked = append(ranked, rankedAtom{atom: atom, score: score})
 	}
@@ -67,10 +65,6 @@ func RankAtoms(atoms []*model.KnowledgeAtom, docsByID map[string]*model.Document
 		out = append(out, item.atom)
 	}
 	return out
-}
-
-func documentScore(doc *model.Document, team string, rank, total int) float64 {
-	return 0.55*semanticScoreFromRank(rank, total) + 0.45*documentTrustScore(doc, team)
 }
 
 func documentTrustScore(doc *model.Document, team string) float64 {
@@ -137,11 +131,11 @@ func visibilityScore(doc *model.Document, team string) float64 {
 	}
 }
 
-func semanticScoreFromRank(rank, total int) float64 {
-	if total <= 1 {
-		return 1.0
+func boolFloat(b bool, weight float64) float64 {
+	if b {
+		return weight
 	}
-	return 1.0 - (float64(rank) / float64(total-1))
+	return 0
 }
 
 func clamp01(v float64) float64 {

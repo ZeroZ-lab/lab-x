@@ -47,8 +47,12 @@ func buildDocumentModeResponse(docs []*model.Document, queryTimeMs int64) model.
 	}
 
 	warnings := documentResponseWarnings(docs)
+	docsCopy := make([]model.Document, len(docs))
+	for i, d := range docs {
+		docsCopy[i] = *d
+	}
 	return model.QueryResponse{
-		Documents:   docs,
+		Documents:   docsCopy,
 		Mode:        "document",
 		Degraded:    len(warnings) > 0,
 		Warnings:    warnings,

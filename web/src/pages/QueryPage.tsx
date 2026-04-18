@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Search, Loader2 } from 'lucide-react';
+import { Search, Loader2, FileSearch } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { api, type QueryResponse } from '../api/client';
 
 export default function QueryPage() {
@@ -24,11 +25,29 @@ export default function QueryPage() {
     }
   };
 
+  const handleModeSwitch = (newMode: 'document' | 'relation') => {
+    setMode(newMode);
+    setResult(null);
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleQuery();
     }
+  };
+
+  const authorityBadge = (auth: string) => {
+    if (auth === 'official') return 'badge badge-success';
+    if (auth === 'imported') return 'badge badge-warning';
+    return 'badge badge-danger';
+  };
+
+  const statusBadge = (status: string) => {
+    if (status === 'draft') return <span className="badge badge-warning">草稿</span>;
+    if (status === 'stale') return <span className="badge badge-danger">可能过期</span>;
+    if (status === 'archived') return <span style={{ textDecoration: 'line-through', color: 'var(--text-muted)' }}>已归档</span>;
+    return null;
   };
 
   return (
@@ -46,7 +65,7 @@ export default function QueryPage() {
         <div className="mode-switch" style={{ marginBottom: 14 }}>
           <button
             className={`mode-chip${mode === 'relation' ? ' active' : ''}`}
-            onClick={() => setMode('relation')}
+            onClick={() => handleModeSwitch('relation')}
             disabled={loading}
           >
             关系模式
@@ -54,7 +73,7 @@ export default function QueryPage() {
           </button>
           <button
             className={`mode-chip${mode === 'document' ? ' active' : ''}`}
-            onClick={() => setMode('document')}
+            onClick={() => handleModeSwitch('document')}
             disabled={loading}
           >
             文档模式
@@ -63,7 +82,7 @@ export default function QueryPage() {
         </div>
 
         <div className="query-input-row">
-          <input
+          <textarea
             className="input-field"
             placeholder={
               mode === 'relation'
@@ -74,6 +93,8 @@ export default function QueryPage() {
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             disabled={loading}
+            rows={1}
+            style={{ resize: 'none', minHeight: 40, maxHeight: 120 }}
           />
           <button
             className="btn btn-primary"
@@ -92,22 +113,39 @@ export default function QueryPage() {
         </div>
       )}
 
+      {!result && !loading && !error && (
+        <div className="empty-state">
+          <FileSearch size={48} style={{ color: 'var(--text-muted)', marginBottom: 16 }} />
+          <h3 style={{ color: 'var(--text-secondary)', marginBottom: 8 }}>
+            输入问题开始查询
+          </h3>
+          <p style={{ color: 'var(--text-muted)', fontSize: 14, marginBottom: 16 }}>
+            {mode === 'relation'
+              ? '例如：PaymentService 依赖哪些服务？'
+              : '例如：支付服务的最新设计文档在哪里？'}
+          </p>
+          <p style={{ color: 'var(--text-muted)', fontSize: 13 }}>
+            还没有文档？<Link to="/upload" style={{ color: 'var(--accent)' }}>上传文档</Link>后即可查询
+          </p>
+        </div>
+      )}
+
       {result && (
         <>
+          <div className="answer-block">{result.answer}</div>
+
           {result.degraded && result.warnings && result.warnings.length > 0 && (
-            <div className="card" style={{ borderColor: '#d1a954', marginBottom: 16 }}>
-              <p style={{ color: '#d1a954', marginBottom: 8 }}>
-                本次查询发生了降级或证据不完整的情况
+            <div className="card" style={{ borderColor: 'var(--warning)', background: 'var(--warning-bg)', marginBottom: 16, marginTop: 12 }}>
+              <p style={{ color: 'var(--warning)', marginBottom: 8, fontSize: 13 }}>
+                结果包含降级证据，建议核对来源
               </p>
               {result.warnings.map((warning, i) => (
-                <p key={i} style={{ color: 'var(--text-secondary)', fontSize: 13, marginBottom: 4 }}>
+                <p key={i} style={{ color: 'var(--text-secondary)', fontSize: 12, marginBottom: 2 }}>
                   {warning}
                 </p>
               ))}
             </div>
           )}
-
-          <div className="answer-block">{result.answer}</div>
 
           {result.mode === 'document' && result.documents && result.documents.length > 0 && (
             <div style={{ marginTop: 16 }}>
@@ -119,13 +157,13 @@ export default function QueryPage() {
                   <div key={doc.id} className="document-result-card">
                     <div className="document-result-header">
                       <h3>{doc.title}</h3>
-                      <span className="badge badge-success">{doc.authority}</span>
+                      <span className={authorityBadge(doc.authority)}>{doc.authority}</span>
                     </div>
                     <div className="document-result-meta">
                       <span>{doc.filename}</span>
                       <span>v{doc.version}</span>
                       <span>{doc.access_level}</span>
-                      <span>{doc.status}</span>
+                      {statusBadge(doc.status)}
                     </div>
                     <p className="document-result-owner">
                       所属团队：{doc.owner_team}
@@ -133,6 +171,20 @@ export default function QueryPage() {
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {result.mode === 'document' && result.documents && result.documents.length === 0 && (
+            <div className="empty-state" style={{ marginTop: 16, padding: '24px 0' }}>
+              <p style={{ color: 'var(--text-muted)', fontSize: 14 }}>
+                没有找到匹配文档。
+                <button
+                  onClick={() => handleModeSwitch('relation')}
+                  style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', padding: 0, font: 'inherit' }}
+                >
+                  切换到关系模式
+                </button>
+              </p>
             </div>
           )}
 
@@ -183,13 +235,27 @@ export default function QueryPage() {
                       接口
                     </span>
                     <div className="tag-list">
-                      {result.card.endpoints.map((e, i) => (
-                        <span key={i} className="tag">{e}</span>
+                      {result.card.endpoints.map((ep, i) => (
+                        <span key={i} className="tag">{ep}</span>
                       ))}
                     </div>
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {result.mode !== 'document' && result.sources.length === 0 && (
+            <div className="empty-state" style={{ marginTop: 16, padding: '24px 0' }}>
+              <p style={{ color: 'var(--text-muted)', fontSize: 14 }}>
+                没有找到相关知识。
+                <button
+                  onClick={() => handleModeSwitch('document')}
+                  style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', padding: 0, font: 'inherit' }}
+                >
+                  试试文档模式
+                </button>
+              </p>
             </div>
           )}
 
@@ -207,8 +273,8 @@ export default function QueryPage() {
                     <span className="source-text">{s.text}</span>
                     {s.document && (
                       <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                        {s.document.title} · v{s.document.version} · {s.document.authority}
-                        {s.document.stale_warning ? ' · 可能过期' : ''}
+                        {s.document.title} · v{s.document.version} · <span className={authorityBadge(s.document.authority)} style={{ fontSize: 10 }}>{s.document.authority}</span>
+                        {s.document.stale_warning && <span style={{ color: 'var(--warning)', marginLeft: 6 }}>可能过期</span>}
                       </span>
                     )}
                   </div>
@@ -218,7 +284,7 @@ export default function QueryPage() {
           )}
 
           <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 12 }}>
-            查询耗时 {result.query_time_ms}ms
+            查询耗时 {result.query_time_ms}ms · {result.mode === 'document' ? '文档模式' : '关系模式'}
           </p>
         </>
       )}

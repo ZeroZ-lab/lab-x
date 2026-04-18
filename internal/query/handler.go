@@ -146,10 +146,11 @@ func (h *Handler) handleRelationQuery(c *gin.Context, ctx context.Context, embed
 		docsCache[a.DocumentID] = doc
 	}
 	if missingDocs > 0 {
+		slog.Warn("missing backing documents for atoms", "count", missingDocs)
 	}
 
 	// Step 4-5: Score and take top-10
-	scored := RankAtoms(ScoreAtoms(expanded), docsCache, team)
+	scored := RankAtoms(expanded, docsCache, team)
 	if len(scored) > 10 {
 		scored = scored[:10]
 	}
@@ -208,6 +209,7 @@ func (h *Handler) handleRelationQuery(c *gin.Context, ctx context.Context, embed
 		})
 	}
 	if staleSources > 0 {
+		slog.Warn("stale sources in ranked results", "count", staleSources)
 	}
 
 	c.JSON(http.StatusOK, buildRelationModeResponse(

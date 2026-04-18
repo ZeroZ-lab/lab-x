@@ -1,15 +1,18 @@
 import { useState, useRef, useCallback } from 'react';
-import { Upload, FileText, Loader2, CheckCircle, XCircle } from 'lucide-react';
+import { Upload, FileText, Loader2, CheckCircle, XCircle, ArrowRight } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { api, type UploadTask } from '../api/client';
 
 export default function UploadPage() {
   const [dragOver, setDragOver] = useState(false);
   const [tasks, setTasks] = useState<UploadTask[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const uploadFile = async (file: File) => {
     setUploading(true);
+    setUploadError('');
     try {
       const res = await api.upload(file);
       const task: UploadTask = {
@@ -25,7 +28,7 @@ export default function UploadPage() {
       setTasks((prev) => [task, ...prev]);
       pollTask(res.task_id);
     } catch (e: any) {
-      alert(e.message);
+      setUploadError(e.message || '上传失败，请重试');
     } finally {
       setUploading(false);
     }
@@ -52,11 +55,12 @@ export default function UploadPage() {
     (e: React.DragEvent) => {
       e.preventDefault();
       setDragOver(false);
+      setUploadError('');
       const file = e.dataTransfer.files[0];
       if (file && (file.name.endsWith('.md') || file.name.endsWith('.txt'))) {
         uploadFile(file);
       } else {
-        alert('仅支持 .md 和 .txt 文件');
+        setUploadError('仅支持 .md 和 .txt 文件');
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -115,6 +119,12 @@ export default function UploadPage() {
         />
       </div>
 
+      {uploadError && (
+        <div className="card" style={{ borderColor: 'var(--danger)', marginTop: 16 }}>
+          <p style={{ color: 'var(--danger)', fontSize: 13 }}>{uploadError}</p>
+        </div>
+      )}
+
       {uploading && (
         <div style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
           <Loader2 size={16} className="loading-spinner" />
@@ -139,7 +149,7 @@ export default function UploadPage() {
                       {task.atoms_extracted} 个原子
                     </span>
                     {task.warnings?.map((warning, idx) => (
-                      <span key={idx} style={{ fontSize: 12, color: '#d1a954' }}>
+                      <span key={idx} style={{ fontSize: 12, color: 'var(--warning)' }}>
                         {warning}
                       </span>
                     ))}
@@ -151,11 +161,22 @@ export default function UploadPage() {
                   </span>
                 )}
               </div>
-              <span className={`task-status ${statusClass(task.status)}`}>
-                {task.status === 'completed' ? '完成' :
-                 task.status === 'failed' ? '失败' :
-                 task.status === 'extracting' ? '提取中' : '处理中'}
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {task.status === 'completed' && (
+                  <Link
+                    to="/"
+                    className="btn btn-primary"
+                    style={{ fontSize: 12, padding: '4px 10px', textDecoration: 'none' }}
+                  >
+                    去查询 <ArrowRight size={12} />
+                  </Link>
+                )}
+                <span className={`task-status ${statusClass(task.status)}`}>
+                  {task.status === 'completed' ? '完成' :
+                   task.status === 'failed' ? '失败' :
+                   task.status === 'extracting' ? '提取中' : '处理中'}
+                </span>
+              </div>
             </div>
           ))}
         </div>

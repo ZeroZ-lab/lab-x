@@ -2,42 +2,15 @@ package query
 
 import (
 	"testing"
-	"time"
 
 	"github.com/zhengjianqiao/lab-x/internal/model"
 )
 
-func TestScoreAtoms_SortByConfidence(t *testing.T) {
-	atoms := []*model.KnowledgeAtom{
-		{ID: "1", Subject: "A", Confidence: 0.5, ExtractedAt: time.Now()},
-		{ID: "2", Subject: "B", Confidence: 0.9, ExtractedAt: time.Now()},
-		{ID: "3", Subject: "C", Confidence: 0.7, ExtractedAt: time.Now()},
-	}
-
-	scored := ScoreAtoms(atoms)
-	if scored[0].ID != "2" {
-		t.Errorf("expected highest confidence first, got %s", scored[0].ID)
-	}
-	if scored[1].ID != "3" {
-		t.Errorf("expected second highest next, got %s", scored[1].ID)
-	}
-	if scored[2].ID != "1" {
-		t.Errorf("expected lowest last, got %s", scored[2].ID)
-	}
-}
-
-func TestScoreAtoms_Empty(t *testing.T) {
-	scored := ScoreAtoms(nil)
-	if len(scored) != 0 {
-		t.Errorf("expected empty, got %d", len(scored))
-	}
-}
-
 func TestBuildKnowledgeCard(t *testing.T) {
 	atoms := []*model.KnowledgeAtom{
 		{Subject: "SvcA", SubjectType: "service", Predicate: "depends_on", Object: "SvcB", Confidence: 0.9, SourceURL: "doc.md"},
-		{Subject: "SvcA", Predicate: "has_endpoint", Object: "GET /api/v1/test", Confidence: 0.8},
-		{Subject: "SvcB", SubjectType: "service", Predicate: "owned_by", Object: "Team X", Confidence: 0.7},
+		{Subject: "SvcA", Predicate: "provides_endpoint", Object: "GET /api/v1/test", Confidence: 0.8},
+		{Subject: "SvcA", SubjectType: "service", Predicate: "owned_by", Object: "Team X", Confidence: 0.7},
 	}
 
 	card := BuildKnowledgeCard(atoms, 2)
@@ -52,5 +25,31 @@ func TestBuildKnowledgeCard(t *testing.T) {
 	}
 	if len(card.Dependencies) == 0 {
 		t.Error("expected dependencies")
+	}
+	if len(card.Endpoints) == 0 {
+		t.Error("expected endpoints")
+	}
+}
+
+func TestBuildKnowledgeCard_AllPredicates(t *testing.T) {
+	atoms := []*model.KnowledgeAtom{
+		{Subject: "SvcA", SubjectType: "service", Predicate: "implements", Object: "APIv2", Confidence: 0.9},
+		{Subject: "SvcA", SubjectType: "service", Predicate: "calls", Object: "SvcB", Confidence: 0.8},
+		{Subject: "SvcA", SubjectType: "service", Predicate: "uses_data_from", Object: "DB", Confidence: 0.7},
+		{Subject: "SvcA", SubjectType: "service", Predicate: "manages", Object: "Queue", Confidence: 0.6},
+		{Subject: "SvcA", SubjectType: "service", Predicate: "member_of", Object: "Platform", Confidence: 0.5},
+	}
+
+	card := BuildKnowledgeCard(atoms, 0)
+	if card == nil {
+		t.Fatal("expected non-nil card")
+	}
+	// implements -> Endpoints
+	if len(card.Endpoints) != 1 || card.Endpoints[0] != "APIv2" {
+		t.Errorf("expected endpoint APIv2, got %v", card.Endpoints)
+	}
+	// calls, uses_data_from, manages, member_of -> Dependencies
+	if len(card.Dependencies) != 4 {
+		t.Errorf("expected 4 dependencies, got %d: %v", len(card.Dependencies), card.Dependencies)
 	}
 }

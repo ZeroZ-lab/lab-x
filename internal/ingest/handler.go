@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhengjianqiao/lab-x/internal/extract"
+	"github.com/zhengjianqiao/lab-x/internal/model"
 	"github.com/zhengjianqiao/lab-x/internal/permission"
 	"github.com/zhengjianqiao/lab-x/internal/query"
 	"github.com/zhengjianqiao/lab-x/internal/store"
